@@ -18,7 +18,8 @@ const CONFIG = {
         HANDON_UPLOAD: /zunzhe-xzby\.yto56\.com\.cn(?::\d+)?\/pdaUpload\/xing\/op\/handonUpload/i
     },
     QUERY_PAGE_SIZE: 200,
-    UPLOAD_CONCURRENCY: 5,
+    UPLOAD_CONCURRENCY: 1,
+    UPLOAD_INTERVAL_MS: 50,
     REQUEST_TIMEOUT_MS: 10000,
     BATCH_MAX_MS: 100000,
     RUNNING_LOCK_TTL_MS: 110000,
@@ -179,6 +180,10 @@ async function sendBark(title, content, copyText) {
 
 // ==================== 时间与报文构造 ====================
 
+function sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+
 function pad2(n) {
     return String(n).padStart(2, "0");
 }
@@ -226,6 +231,87 @@ function buildHandonUploadBody(capturedBodyStr, mailNo, createTime) {
     return JSON.stringify(obj);
 }
 
+function decodeRawBody(rawBody) {
+    if (typeof rawBody === "string") return rawBody;
+    if (rawBody && ArrayBuffer.isView(rawBody)) {
+        try {
+            return typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8").decode(rawBody) : "";
+        } catch (e) {
+            return "";
+        }
+    }
+    if (rawBody && typeof rawBody === "object") {
+        try {
+            return JSON.stringify(rawBody);
+        } catch (e) {
+            return "";
+        }
+    }
+    return "";
+}
+
+function formatPreview(str, maxLen = 180) {
+    const clean = String(str || "").replace(/\s+/g, " ").trim();
+    if (clean.length <= maxLen) return clean;
+    return clean.slice(0, maxLen) + "...";
+}
+
+function parseResponseBody(rawBody) {
+    const rawText = decodeRawBody(rawBody);
+    if (rawBody && typeof rawBody === "object" && !ArrayBuffer.isView(rawBody)) {
+        return { json: rawBody, rawText };
+    }
+    if (!rawText) {
+        return { json: null, rawText: "" };
+    }
+    try {
+        return { json: JSON.parse(rawText), rawText };
+    } catch (e) {
+        return { json: null, rawText };
+    }
+}
+
+function isHandonSuccessResponse(statusCode, json) {
+    if (statusCode < 200 || statusCode >= 300) return false;
+    if (!json || typeof json !== "object" || Array.isArray(json)) return false;
+    if (json.success === false || String(json.success).toLowerCase() === "false") {
+        return false;
+    }
+    if (json.success === true || String(json.success).toLowerCase() === "true") {
+        return true;
+    }
+    if (json.code !== undefined && json.code !== null && (String(json.code) === "200" || String(json.code) === "0")) {
+        return true;
+    }
+    if (
+        json.status !== undefined &&
+        json.status !== null &&
+        (json.status === true || String(json.status) === "200" || String(json.status) === "0")
+    ) {
+        return true;
+    }
+    if (
+        json.retCode !== undefined &&
+        json.retCode !== null &&
+        (String(json.retCode) === "200" || String(json.retCode) === "0")
+    ) {
+        return true;
+    }
+    if (
+        Array.isArray(json.data) &&
+        json.data.length > 0 &&
+        !json.errorCode &&
+        !json.errCode &&
+        !json.errorMsg &&
+        !json.errMsg &&
+        !json.message &&
+        !json.msg
+    ) {
+        return true;
+    }
+    return false;
+}
+
 // ==================== 业务请求与并发池 ====================
 
 async function fetchDeliveryMailNos(listRecord) {
@@ -237,16 +323,14 @@ async function fetchDeliveryMailNos(listRecord) {
         throw new Error(`派件列表请求失败: HTTP ${res.statusCode}`);
     }
 
-    let json;
-    try {
-        json = typeof res.body === "string" ? JSON.parse(res.body) : res.body;
-    } catch (e) {
+    const { json } = parseResponseBody(res.body);
+    if (!json) {
         throw new Error("派件列表响应非有效 JSON");
     }
 
-    if (!json || String(json.code) !== "200" || !json.data || !Array.isArray(json.data.list)) {
-        const code = json && json.code !== undefined ? json.code : "未知";
-        const message = json && (json.message || json.msg) ? json.message || json.msg : "接口返回结构异常";
+    if (String(json.code) !== "200" || !json.data || !Array.isArray(json.data.list)) {
+        const code = json.code !== undefined ? json.code : "未知";
+        const message = json.message || json.msg ? json.message || json.msg : "接口返回结构异常";
         throw new Error(`派件列表接口异常 (code=${code}): ${message}`);
     }
 
@@ -274,27 +358,32 @@ async function uploadSingleWaybill(handonRecord, mailNo) {
         const reqBody = buildHandonUploadBody(handonRecord.body, mailNo, createTime);
         const res = await httpPostWithTimeout(handonRecord.url, reqHeaders, reqBody, CONFIG.REQUEST_TIMEOUT_MS);
 
-        let json = null;
-        try {
-            json = typeof res.body === "string" ? JSON.parse(res.body) : res.body;
-        } catch (e) {
-            json = null;
-        }
+        const { json, rawText } = parseResponseBody(res.body);
+        const preview = formatPreview(rawText, 180);
+        console.log(`📤 handonUpload [${mailNo}] HTTP ${res.statusCode}: ${preview || "<empty>"}`);
 
-        if (res.statusCode >= 200 && res.statusCode < 300 && json && (json.success === true || String(json.code) === "200")) {
+        if (isHandonSuccessResponse(res.statusCode, json)) {
             return { ok: true, mailNo, createTime };
         }
 
         let reason;
         if (res.statusCode < 200 || res.statusCode >= 300) {
-            const extra = json && (json.message || json.msg) ? ` (${json.message || json.msg})` : "";
-            reason = `HTTP ${res.statusCode}${extra}`;
+            const errDetail = json && (json.message || json.msg) ? json.message || json.msg : preview;
+            reason = errDetail ? `HTTP ${res.statusCode} (${errDetail})` : `HTTP ${res.statusCode}`;
         } else if (!json) {
-            reason = "响应非有效 JSON";
+            reason = `响应非有效 JSON (${preview || "空响应"})`;
         } else {
-            const code = json.code !== undefined ? json.code : "未知";
-            const msg = json.message || json.msg || "";
-            reason = msg ? `code=${code} ${msg}` : `code=${code}`;
+            const code = json.code ?? json.errCode ?? json.errorCode ?? json.retCode ?? json.status;
+            const msg = json.message || json.msg || json.errMsg || json.errorMsg || json.retMsg || "";
+            if (code !== undefined && code !== null && msg) {
+                reason = `code=${code} ${msg}`;
+            } else if (code !== undefined && code !== null) {
+                reason = `code=${code} (${preview || "空响应"})`;
+            } else if (msg) {
+                reason = `${msg} (${preview || "空响应"})`;
+            } else {
+                reason = `响应异常 (${preview || "空响应"})`;
+            }
         }
 
         return { ok: false, mailNo, reason };
@@ -307,7 +396,7 @@ async function uploadSingleWaybill(handonRecord, mailNo) {
     }
 }
 
-async function runPool(items, concurrency, worker, deadlineTs) {
+async function runPool(items, concurrency, worker, deadlineTs, intervalMs = 0) {
     const results = new Array(items.length);
     let cursor = 0;
     const workerCount = Math.min(Math.max(1, concurrency), items.length);
@@ -325,6 +414,9 @@ async function runPool(items, concurrency, worker, deadlineTs) {
                 continue;
             }
             results[idx] = await worker(item);
+            if (intervalMs > 0 && cursor < items.length && Date.now() < deadlineTs) {
+                await sleep(intervalMs);
+            }
         }
     }
 
@@ -384,7 +476,8 @@ async function runBatchHandonUpload(triggerSource) {
             mailNos,
             CONFIG.UPLOAD_CONCURRENCY,
             mailNo => uploadSingleWaybill(handonRecord, mailNo),
-            startMs + CONFIG.BATCH_MAX_MS
+            startMs + CONFIG.BATCH_MAX_MS,
+            CONFIG.UPLOAD_INTERVAL_MS
         );
 
         const successList = [];
