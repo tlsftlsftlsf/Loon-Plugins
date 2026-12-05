@@ -8,7 +8,7 @@
 
 ### 1. 喜鸟提取收件人手机号 (`Xiniao_Receiver_Phone.plugin`)
 
-拦截喜鸟运单收件人手机号接口（`receiverPhone`），自动弹出系统通知，点击通知直接将提取到的手机号复制到剪贴板，不跳转任何多余页面。
+拦截喜鸟运单收件人信息接口（`queryReceiverDesensitization`，兼容旧版 `receiverPhone`），自动提取收件人手机号并弹出系统通知，点击通知直接将手机号复制到剪贴板，不跳转任何多余页面。
 
 #### 订阅链接
 * **Loon 插件链接 (GitHub Raw)**：
