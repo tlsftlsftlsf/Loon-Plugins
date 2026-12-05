@@ -1,0 +1,20 @@
+#!name = 圆通派件批量交接上传
+#!desc = 自动捕获圆通行者派件列表 (queryDeliverySignList) 与交接上传 (handonUpload) 的请求头与请求体，凭据就绪后自动以 pageSize=200 拉取全部派件并逐单更新 createTime 执行批量交接上传，推送 Loon 与 Bark 通知。
+#!openUrl = https://github.com/tlsftlsftlsf/Loon-Plugins
+#!author = tlsftlsftlsf
+#!tag = 圆通, 快递工具, 交接上传
+#!icon = https://gitlab.com/lodepuly/iconlibrary/-/raw/main/App_icon/120px/KuaiDi100.png
+#!date = 2026-12-05 10:20:00
+
+[Script]
+# 1. 捕获派件列表请求头与请求体
+http-request ^https?:\/\/courier-app\.yto56\.com\.cn(?::\d+)?\/courierAppApi\/delivery\/queryDeliverySignList script-path=https://raw.githubusercontent.com/tlsftlsftlsf/Loon-Plugins/main/Script/yto_handon.js, requires-body=true, timeout=120, tag=圆通派件列表捕获
+
+# 2. 捕获交接上传请求头与请求体，凭据就绪后自动触发批量上传
+http-request ^https?:\/\/zunzhe-xzby\.yto56\.com\.cn(?::\d+)?\/pdaUpload\/xing\/op\/handonUpload script-path=https://raw.githubusercontent.com/tlsftlsftlsf/Loon-Plugins/main/Script/yto_handon.js, requires-body=true, timeout=120, tag=圆通交接上传捕获与触发
+
+# 3. 手动重跑入口（默认关闭定时，可在 Loon 脚本列表随时手动点击运行）
+cron "0 23 * * *" script-path=https://raw.githubusercontent.com/tlsftlsftlsf/Loon-Plugins/main/Script/yto_handon.js, timeout=120, enabled=false, tag=圆通批量交接上传
+
+[Mitm]
+hostname = courier-app.yto56.com.cn, zunzhe-xzby.yto56.com.cn

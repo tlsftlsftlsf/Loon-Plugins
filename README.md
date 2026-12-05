@@ -88,6 +88,24 @@
 
 ---
 
+### 6. 圆通派件批量交接上传 (`YTO_Handon_Upload.plugin`)
+
+自动捕获**圆通行者** App 的派件列表（`queryDeliverySignList`）与交接上传（`handonUpload`）完整请求头与请求体；凭据就绪后自动以 `pageSize=200` 拉取第 1 页全部运单，仅替换 `waybillNo` 与当前运行时间 `createTime`（其他请求头与 body 字段严格保持捕获值不变），并发执行批量交接上传并通过 Loon 本地通知与 Bark（分组：`快递相关`）推送明细。同时内置默认关闭定时的脚本入口，方便在 Loon 中手动重跑。
+
+> **注意**：`queryDeliverySignList`（`:10443`）与 `handonUpload`（`:48091`）均使用非标准 HTTPS 端口，请在 Loon 全局 **MitM 设置中开启非 443 端口解析**。
+
+#### 订阅链接
+* **Loon 插件链接 (GitHub Raw)**：
+  ```text
+  https://raw.githubusercontent.com/tlsftlsftlsf/Loon-Plugins/main/Plugin/YTO_Handon_Upload.plugin
+  ```
+* **国内加速链接 (jsDelivr)**：
+  ```text
+  https://fastly.jsdelivr.net/gh/tlsftlsftlsf/Loon-Plugins@main/Plugin/YTO_Handon_Upload.plugin
+  ```
+
+---
+
 ## 规则分流 (Rule-Set) 列表
 
 如果你希望通过 Loon、Surge 或 Shadowrocket 的规则集形式引用：
